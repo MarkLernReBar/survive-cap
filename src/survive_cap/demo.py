@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import cast
 
 from survive_cap.optimizer import (
     SnapshotError,
@@ -81,7 +82,7 @@ def _workflow() -> Workflow:
     )
 
 
-def _demo_survival() -> Decimal:
+def _demo_survival() -> dict[int, Decimal]:
     _line("1. Kaplan-Meier reach curve vs. the naive all-steps bound")
     observations = _cohort()
     estimate = estimate_survival(observations, max_step=4)
@@ -230,7 +231,7 @@ def _demo_optimizer() -> None:
     assert result.recommended_start_count == 8
 
     tampered = dict(payload)
-    lanes = [dict(row) for row in payload["lanes"]]  # type: ignore[union-attr]
+    lanes = [dict(row) for row in cast("list[dict[str, object]]", payload["lanes"])]
     lanes[0]["inventory_available_count"] = 9
     tampered["lanes"] = lanes
     try:

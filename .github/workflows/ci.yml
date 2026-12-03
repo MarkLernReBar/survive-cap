@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev extras
+        run: pip install '.[dev]'
+
+      - name: Lint
+        run: ruff check src tests examples
+
+      - name: Type check
+        run: mypy src --ignore-missing-imports
+
+      - name: Tests
+        run: pytest -v
+
+      - name: Executable proof
+        run: PYTHONPATH=src python3 examples/demo.py
+
+      - name: Build wheel
+        run: pip wheel --no-deps .

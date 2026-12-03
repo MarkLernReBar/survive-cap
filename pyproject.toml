@@ -30,13 +30,16 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff>=0.6.0"]
+dev = ["pytest>=8.0", "ruff>=0.6.0", "mypy>=1.10"]
 
 [project.scripts]
 survive-cap = "survive_cap.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+survive_cap = ["py.typed"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

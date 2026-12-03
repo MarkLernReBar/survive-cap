@@ -32,6 +32,16 @@ projection still "renders".
 will not happen. When it cannot estimate — too little history — it says so
 instead of guessing.
 
+## Pipeline
+
+```mermaid
+flowchart LR
+    A["Workflow History<br/>completed / exited / censored"] --> B["Kaplan-Meier<br/>Reach Curve"]
+    B --> C["Horizon<br/>Projection"]
+    C --> D["SHA-256<br/>Snapshot Optimizer"]
+    D --> E["Transition<br/>Commitment Ledger"]
+```
+
 ## What's in the box
 
 | Module | Responsibility | Safety property |
@@ -49,6 +59,10 @@ Python 3.11 or newer. No runtime dependencies; `pytest` and `ruff` are the only
 development extras.
 
 ```sh
+# straight from the source repository
+pip install "git+https://github.com/MarkLernReBar/survive-cap.git"
+
+# or editable, with the development extras (pytest, ruff, mypy)
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 
@@ -56,6 +70,7 @@ survive-cap demo                 # the full end-to-end proof
 PYTHONPATH=src python3 examples/demo.py
 pytest -v
 ruff check src tests examples
+mypy src --ignore-missing-imports
 ```
 
 `survive-cap forecast` optimizes a digest-sealed snapshot:
@@ -101,8 +116,8 @@ estimate = estimate_survival(
     ],
     max_step=4,
 )
-estimate.curve           # {} -- only 3 informative items, below MIN_HISTORY
-estimate.is_upper_bound  # True; with >= MIN_HISTORY informative items the curve fills in
+print(estimate.curve)           # {} -- only 3 informative items, below MIN_HISTORY
+print(estimate.is_upper_bound)  # True
 ```
 
 ## Upper-bound labeling when history is thin
@@ -111,9 +126,17 @@ estimate.is_upper_bound  # True; with >= MIN_HISTORY informative items the curve
 is not weak — it is absent, and the library says so:
 
 ```python
-estimate.source      # "insufficient_history"
-estimate.is_upper_bound  # True
-estimate.curve       # {}  -- an empty curve, not a plausible one
+from survive_cap.survival import MIN_HISTORY, SurvivalObservation, estimate_survival
+
+estimate = estimate_survival(
+    [SurvivalObservation(4, "completed"), SurvivalObservation(2, "exited")],
+    max_step=4,
+)
+
+print(MIN_HISTORY)              # 10
+print(estimate.source)          # "insufficient_history"
+print(estimate.is_upper_bound)  # True
+print(estimate.curve)           # {}  -- an empty curve, not a plausible one
 ```
 
 A missing curve is read as probability `1` downstream, which is exactly what
@@ -140,13 +163,79 @@ types, a matching owner — before a recommendation is produced. Every rejection
 has a test. See [`docs/math-and-invariants.md`](docs/math-and-invariants.md) §3.
 
 ```python
-from survive_cap.optimizer import seal_snapshot_payload, snapshot_from_payload, optimize_snapshot
+from datetime import date, datetime, timedelta, timezone
+
+from survive_cap.optimizer import (
+    optimize_snapshot,
+    seal_snapshot_payload,
+    snapshot_from_payload,
+)
+
+OWNER = "owner@example.com"
+start = date(2026, 1, 5)
+extracted = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+days = [start + timedelta(days=offset) for offset in range(30)]
+
+raw_snapshot = {
+    "contract_version": 1,
+    "target_owner_id": OWNER,
+    "source_extracted_at": extracted.isoformat(),
+    "horizon_start": start.isoformat(),
+    "horizon_days": 30,
+    "ready_record_limit": None,
+    "workers": [
+        {
+            "worker_id": OWNER,
+            "display_name": "Owner One",
+            "baseline_points": [
+                {"day": d.isoformat(), "channel": "other", "task_count": "0", "effort": "0"}
+                for d in days
+            ],
+            "capacity_days": [
+                {"day": d.isoformat(), "target_effort": "10", "plannable_effort": "10"}
+                for d in days
+            ],
+        }
+    ],
+    "workflow_ids": ["wf-retention"],
+    "workflow_baseline_effort": [
+        {"worker_id": OWNER, "workflow_id": "wf-retention", "day": d.isoformat(), "effort": "0"}
+        for d in days
+    ],
+    "lanes": [
+        {
+            "worker_id": OWNER,
+            "lane_id": "lane-alpha",
+            "workflow_id": "wf-retention",
+            "workflow_name": "Retention",
+            "workflow_status": "active",
+            "priority_rank": 1,
+            "enabled": True,
+            "policy_enabled": True,
+            "lane_type": "steady_state",
+            "active_count": 0,
+            "target_count": 10,
+            "inventory_available_count": 8,
+            "source_as_of": extracted.isoformat(),
+            "source_freshness_status": "fresh",
+            "marginal_points": [
+                {
+                    "day": d.isoformat(),
+                    "channel": "call",
+                    "task_count": "1",
+                    "effort": ("1" if d == days[0] else "0"),
+                }
+                for d in days
+            ],
+        }
+    ],
+}
 
 payload = seal_snapshot_payload(raw_snapshot)   # attaches the SHA-256 digest
 snapshot = snapshot_from_payload(payload)       # strict parse + digest check
-result = optimize_snapshot(snapshot, authenticated_owner_id="owner@example.com")
-result.recommended_start_count
-result.output_digest
+result = optimize_snapshot(snapshot, authenticated_owner_id=OWNER)
+print(result.recommended_start_count)           # 8
+print(result.output_digest[:16])
 ```
 
 ## Predictive waterfall allocation
@@ -185,14 +274,29 @@ write:
 ```python
 from decimal import Decimal
 
-from survive_cap.transitions import CommitmentLedger, TransitionDemand, TransitionLane
+from survive_cap.transitions import (
+    BudgetState,
+    CommitmentLedger,
+    TransitionDemand,
+    TransitionLane,
+)
 
 ledger = CommitmentLedger()
-ledger.add_budget(...)                      # owner capacity snapshots
-preview = ledger.preview(target_owner_id="dispatcher@example.com",
-                         demands=[TransitionDemand("item-0", "wf", Decimal("2"))],
-                         lanes=[TransitionLane("lane-a", "wf", "owner@example.com")])
-ledger.commit("plan-1", preview)            # raises if the reading went stale
+ledger.add_budget(                          # owner capacity snapshot
+    BudgetState(
+        budget_id="budget-a",
+        owner_id="owner@example.com",
+        daily_effort=Decimal("5"),
+    )
+)
+preview = ledger.preview(
+    target_owner_id="dispatcher@example.com",
+    demands=[TransitionDemand("item-0", "wf-retention", Decimal("2"))],
+    lanes=[TransitionLane("lane-a", "wf-retention", "owner@example.com")],
+)
+print(preview.status)                       # "ready"
+confirmation = ledger.commit("plan-1", preview)   # raises if the reading went stale
+print(confirmation.created)                 # True
 ```
 
 ## Run the executable proof
