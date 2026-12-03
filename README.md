@@ -15,6 +15,13 @@ starts with a **predictive waterfall**, and refuses to act on any input it canno
 verify. It is a small, readable library with **zero runtime dependencies** beyond
 the Python standard library.
 
+
+## Demo Video
+
+[![Watch survive-cap demo](assets/demo-poster.png)](assets/demo.mp4)
+
+*[Watch the 18-second demo video (MP4)](assets/demo.mp4)*
+
 ## The bug this exists to prevent
 
 Consider a four-step workflow where three steps require effort — a call, a
